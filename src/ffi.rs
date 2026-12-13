@@ -115,8 +115,9 @@ pub enum Event {
     /// Access unit for the decoder
     Frame { unit: AccessUnit },
     /// Every band of one instant has arrived as frames, so show the screen they make up. Only for video in several
-    /// bands, and not while any band's latest picture is lost or broken, so the screen never pairs bands from different
-    /// moments.
+    /// bands. While any band's latest picture is lost or broken it waits, so the screen does not pair bands from
+    /// different moments; once a whole screen has been shown, for half a second at most, and the broken band then
+    /// shows its last intact picture.
     Present,
     /// Cursor shape as row-major RGBA with non-premultiplied alpha. It also shows a hidden cursor again.
     Cursor {

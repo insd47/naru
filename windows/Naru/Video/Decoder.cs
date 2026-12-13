@@ -7,8 +7,11 @@ using Vortice.MediaFoundation;
 
 namespace Naru.Video;
 
-/// <summary>A decoded picture: a slice of a texture the decoder owns until the sample is released, and the band it covers.</summary>
-internal readonly record struct Picture(IMFSample Sample, ID3D11Texture2D Texture, uint Slice, Colors Colors, byte Band);
+/// <summary>
+/// A decoded picture: a slice of a texture the decoder owns until the sample is released, the band it covers, and whether
+/// it decoded intact, as its access unit said.
+/// </summary>
+internal readonly record struct Picture(IMFSample Sample, ID3D11Texture2D Texture, uint Slice, Colors Colors, byte Band, bool Intact);
 
 /// <summary>How a stream encodes color: studio (16–235) or full range, and Display P3 or sRGB primaries.</summary>
 internal readonly record struct Colors(bool StudioRange, bool DisplayP3);
@@ -85,7 +88,10 @@ internal sealed class Decoder : IDisposable
     /// <summary>
     /// Decodes one access unit and returns the pictures it completed. The caller releases each picture's sample.
     /// </summary>
-    /// <remarks>The band goes into the sample time, which the decoder copies to the picture it completes.</remarks>
+    /// <remarks>
+    /// The band and whether the unit is intact go into the sample time, which the decoder copies to the picture it
+    /// completes, possibly after later units.
+    /// </remarks>
     public List<Picture> Decode(AccessUnit unit)
     {
         var prefix = unit.Keyframe ? parameters.Length : 0;
@@ -123,7 +129,7 @@ internal sealed class Decoder : IDisposable
 
         using var sample = MediaFactory.MFCreateSample();
         sample.AddBuffer(buffer);
-        sample.SampleTime = ++decoded * bands + unit.Band;
+        sample.SampleTime = ((++decoded * bands + unit.Band) << 1) | (unit.Intact ? 1L : 0L);
         transform.ProcessInput(0, sample, 0);
 
         return Drain();
@@ -174,7 +180,8 @@ internal sealed class Decoder : IDisposable
             using var media = sample.GetBufferByIndex(0);
             using var surface = media.QueryInterface<IMFDXGIBuffer>();
             var texture = new ID3D11Texture2D(surface.GetResource(typeof(ID3D11Texture2D).GUID));
-            pictures.Add(new Picture(sample, texture, surface.SubresourceIndex, colors, (byte)(sample.SampleTime % bands)));
+            var time = sample.SampleTime;
+            pictures.Add(new Picture(sample, texture, surface.SubresourceIndex, colors, (byte)((time >> 1) % bands), (time & 1) == 1));
         }
     }
 

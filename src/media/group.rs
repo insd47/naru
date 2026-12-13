@@ -14,6 +14,11 @@ const MAX_WAIT: Duration = Duration::from_secs(1);
 // instant arrive within about 9 ms of each other, measured on Apple's client.
 const INSTANT_WAIT: Duration = Duration::from_millis(10);
 
+// How long the screen waits for a broken band before it is shown without it. A refresh mends a band within a few
+// frames, but on a path that keeps losing packets some band is nearly always broken, and a screen that stops is worse
+// than one with a band that lags behind.
+const MAX_HOLD: Duration = Duration::from_millis(500);
+
 /// Output of a group.
 #[derive(Debug, PartialEq)]
 pub enum Assembled {
@@ -44,6 +49,8 @@ pub enum Assembled {
 /// - HEVC pictures that do not decode intact, because something they predict from was lost, are marked so on the unit
 ///   and not shown. While any band's latest picture is lost or not intact, the screen is not shown either, so it never
 ///   pairs bands from different moments; Apple's client likewise shows bands only as a whole screen during losses.
+///   Once a whole screen has gone out, a hold past `MAX_HOLD` shows the screen again at every instant, with the broken
+///   band's last intact picture, until every band is intact.
 pub struct Group {
     codec: VideoCodec,
     base: u32,
@@ -62,6 +69,8 @@ pub struct Group {
     outputs: VecDeque<Assembled>,
     // RTP timestamp of the instant whose bands are going out, and when the last of them went out
     instant: Option<(u32, Instant)>,
+    // When an instant first ended without being shown because a band was broken, since every band was last intact
+    held: Option<Instant>,
 }
 
 struct Waiting {
@@ -88,6 +97,7 @@ impl Group {
             bands,
             outputs: VecDeque::new(),
             instant: None,
+            held: None,
         }
     }
 
@@ -148,7 +158,7 @@ impl Group {
             .instant
             .is_some_and(|(_, since)| now.duration_since(since) >= INSTANT_WAIT)
         {
-            self.end_instant();
+            self.end_instant(now);
         }
     }
 
@@ -218,7 +228,7 @@ impl Group {
         }
 
         if self.instant.is_some_and(|(timestamp, _)| timestamp != unit.timestamp) {
-            self.end_instant();
+            self.end_instant(now);
         }
 
         let bottom = usize::from(unit.band) + 1 == self.bands.len();
@@ -226,18 +236,29 @@ impl Group {
         self.outputs.push_back(Assembled::Frame { unit, donl });
 
         if bottom {
-            self.end_instant();
+            self.end_instant(now);
         }
     }
 
     // Instants let out together, after a gap held them back, show only the latest screen, as Apple's client resumes
     // from the newest picture rather than replaying the ones in between.
-    fn end_instant(&mut self) {
-        if self.instant.take().is_some() && !self.broken.contains(&true) {
-            self.presented = true;
-            self.outputs.retain(|output| *output != Assembled::Present);
-            self.outputs.push_back(Assembled::Present);
+    //
+    // Before the first whole screen the hold has no limit, since a broken band may have nothing to show yet and a
+    // keyframe is on its way.
+    fn end_instant(&mut self, now: Instant) {
+        if self.instant.take().is_none() {
+            return;
         }
+
+        if !self.broken.contains(&true) {
+            self.presented = true;
+            self.held = None;
+        } else if !self.presented || now.duration_since(*self.held.get_or_insert(now)) < MAX_HOLD {
+            return;
+        }
+
+        self.outputs.retain(|output| *output != Assembled::Present);
+        self.outputs.push_back(Assembled::Present);
     }
 
     fn announce(&mut self, config: DecoderConfig) {
@@ -260,7 +281,7 @@ impl Group {
 
 #[cfg(test)]
 mod tests {
-    use super::{Assembled, Group, INSTANT_WAIT, MAX_WAIT};
+    use super::{Assembled, Group, INSTANT_WAIT, MAX_HOLD, MAX_WAIT};
     use crate::media::{RtpPacket, VideoCodec};
     use std::time::Instant;
 
@@ -502,5 +523,87 @@ mod tests {
         group.push(packet(101, 3, 360, true, &slice(16, false)));
         assert_eq!(summary(&drain(&mut group, later)), ["1:16"]);
         assert_eq!(summary(&drain(&mut group, later + INSTANT_WAIT)), ["|"]);
+    }
+
+    // Before the first whole screen, a broken band may have nothing to show and a keyframe is on its way, so it holds the
+    // screen however long.
+    #[test]
+    fn a_band_broken_before_the_first_whole_screen_holds_it_however_long() {
+        let now = Instant::now();
+        let mut group = Group::new(VideoCodec::Hevc, 100);
+        group.push(packet(100, 0, 90, false, &parameter_sets(10, 1)));
+        group.push(packet(100, 1, 90, true, &slice(10, true)));
+        group.push(packet(101, 0, 90, false, &[0x62, 0x01, 0x81, 0, 11, 1]));
+        group.push(packet(101, 2, 90, true, &slice(12, false)));
+        assert_eq!(summary(&drain(&mut group, now)), ["C", "0:10"]);
+
+        // Band 1 gives up on its first picture by the time the instant ends, long after.
+        let lost = now + MAX_WAIT;
+        assert_eq!(summary(&drain(&mut group, lost)), ["L"]);
+
+        let at = lost + MAX_HOLD * 2;
+        group.push(packet(100, 2, 180, true, &slice(13, false)));
+        assert_eq!(summary(&drain(&mut group, at)), ["0:13"]);
+        assert!(drain(&mut group, at + INSTANT_WAIT).is_empty());
+        assert!(!group.presented());
+    }
+
+    // On a path that keeps losing packets, a band that stays broken holds the screen only so long, and the hold starts
+    // over once every band is intact.
+    #[test]
+    fn a_band_broken_for_long_holds_the_screen_only_so_long() {
+        let now = Instant::now();
+        let mut group = Group::new(VideoCodec::Hevc, 100);
+        group.push(packet(100, 0, 90, false, &parameter_sets(10, 1)));
+        group.push(packet(100, 1, 90, true, &slice(10, true)));
+        group.push(packet(101, 0, 90, true, &slice(11, false)));
+        drain(&mut group, now);
+
+        // A band finds a gap when drained, and gives up on it at its deadline.
+        let settle = |group: &mut Group, mut at: Instant| {
+            drain(group, at);
+
+            while let Some(deadline) = group.deadline() {
+                at = deadline;
+                drain(group, at);
+            }
+            at
+        };
+
+        // Band 1 gives up on a unit, and the first instant after it is held.
+        group.push(packet(101, 2, 180, true, &slice(13, false)));
+        let lost = settle(&mut group, now);
+        group.push(packet(100, 2, 270, true, &slice(14, false)));
+        assert_eq!(summary(&drain(&mut group, lost)), ["0:14"]);
+        let held = lost + INSTANT_WAIT;
+        assert!(drain(&mut group, held).is_empty());
+
+        let at = held + MAX_HOLD / 2;
+        group.push(packet(100, 3, 360, true, &slice(15, false)));
+        assert_eq!(summary(&drain(&mut group, at)), ["0:15"]);
+        assert!(drain(&mut group, at + INSTANT_WAIT).is_empty());
+
+        // Past the hold, every instant is shown while band 1 is still broken.
+        let at = held + MAX_HOLD;
+        group.push(packet(100, 4, 450, true, &slice(16, false)));
+        assert_eq!(summary(&drain(&mut group, at)), ["0:16"]);
+        assert_eq!(summary(&drain(&mut group, at + INSTANT_WAIT)), ["|"]);
+
+        let at = at + INSTANT_WAIT * 2;
+        group.push(packet(100, 5, 540, true, &slice(17, false)));
+        assert_eq!(summary(&drain(&mut group, at)), ["0:17"]);
+        assert_eq!(summary(&drain(&mut group, at + INSTANT_WAIT)), ["|"]);
+
+        let at = at + INSTANT_WAIT * 2;
+        group.push(packet(101, 3, 630, true, &slice(18, false)));
+        assert_eq!(summary(&drain(&mut group, at)), ["1:18"]);
+        assert_eq!(summary(&drain(&mut group, at + INSTANT_WAIT)), ["|"]);
+
+        // Broken again, it holds the screen again.
+        group.push(packet(101, 5, 720, true, &slice(20, false)));
+        let lost = settle(&mut group, at + INSTANT_WAIT * 2);
+        group.push(packet(100, 6, 810, true, &slice(21, false)));
+        assert_eq!(summary(&drain(&mut group, lost)), ["0:21"]);
+        assert!(drain(&mut group, lost + INSTANT_WAIT).is_empty());
     }
 }

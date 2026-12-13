@@ -16,7 +16,7 @@ namespace Naru.Video;
 /// <item>A decoder exists only while a config (VPS, SPS, PPS) exists. When it changes, a new one is created and fed from a keyframe.</item>
 /// <item>A keyframe is requested when the decoder failed or input backed up. The session repeats the request until one arrives, and a new config comes with its keyframe.</item>
 /// <item>Each new decoder raises <see cref="FirstFrame"/> once it presents its first picture. The screen is black until then.</item>
-/// <item>HEVC bands go into a canvas as they decode, and the canvas is presented when the session says an instant is complete.</item>
+/// <item>HEVC bands go into a canvas as they decode, intact ones only, and the canvas is presented when the session says an instant is complete.</item>
 /// <item>Work arriving after <see cref="Dispose"/> is ignored.</item>
 /// </list>
 /// </remarks>
@@ -235,9 +235,14 @@ internal sealed class Player : IDisposable
         {
             var picture = pictures[index];
 
+            // A band that is not intact keeps its last intact picture, since the session shows the screen without it
+            // once it has stayed broken for a while.
             if (current.Band is { } band && config is { } stream)
             {
-                Guard("place a band", () => Stack(band, stream.Bands, picture));
+                if (picture.Intact)
+                {
+                    Guard("place a band", () => Stack(band, stream.Bands, picture));
+                }
             }
             else if (index == pictures.Count - 1 && renderer is { } target)
             {

@@ -71,9 +71,10 @@ pub struct AccessUnit {
     pub keyframe: bool,
     /// Whether the picture decodes intact: it arrived whole and so did everything it predicts from
     ///
-    /// - A picture that is not still goes to the decoder, which keeps the pictures it holds in step with the server's.
-    ///   No `Present` comes until its band has an intact picture again, so a decoder may fail on it without being
-    ///   rebuilt. Always true for H.264, whose references are not followed.
+    /// - A picture that is not still goes to the decoder, which keeps the pictures it holds in step with the server's,
+    ///   but is never shown: its band keeps its last intact picture. `Present` waits for the band to have an intact
+    ///   picture again, up to half a second once a whole screen has been shown, and a decoder may fail on it without
+    ///   being rebuilt. Always true for H.264, whose references are not followed.
     pub intact: bool,
     /// NAL units without start codes
     pub nals: Vec<Vec<u8>>,

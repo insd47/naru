@@ -42,9 +42,11 @@ An app opens a session with `Session::connect(config, listener)` and gets events
   calls `request_keyframe` once whenever it drops frames or rebuilds the decoder on its own. The session repeats the
   request until a keyframe arrives.
 - HEVC comes in four horizontal bands, as it does to Apple's client. Each frame is a picture of one band, numbered from
-  the top; the app stacks them, keeps a band's last picture until a new one replaces it, and shows the screen at each
-  `Present`, which follows the last band of an instant. While any band's latest picture is lost or broken, no
-  `Present` comes, so the screen never pairs bands from different moments. H.264 is a single band and has no `Present`.
+  the top; the app stacks the intact ones, keeps a band's last intact picture until a new one replaces it, and shows
+  the screen at each `Present`, which follows the last band of an instant. While any band's latest picture is lost or
+  broken, no `Present` comes, so the screen does not pair bands from different moments. Once a whole screen has been
+  shown, that lasts half a second at most: after that `Present` comes at every instant again, and the broken band shows
+  its last intact picture until it mends. H.264 is a single band and has no `Present`.
 - Frames, `Present`, and audio come at the Mac's own pace. When the network holds packets back and lets them through
   together, as Wi-Fi does every half second while AWDL is busy, the session delays everything by the same amount and
   sends them a frame apart, as Apple's client shows them a beat late instead of skipping. The delay drops once arrivals
@@ -87,7 +89,9 @@ runs one loop over three inputs: control messages from the Mac, UDP datagrams, a
   missing. Every picture still goes to the decoder, marked `AccessUnit::intact`, and the screen holds while any band
   is broken until the Mac answers with pictures predicted from acknowledged ones, so it recovers whole and without a
   keyframe. Before a stream's first whole screen, at the start and again after the Mac switches streams, a band may
-  have nothing acknowledged yet, so a loss then asks for a keyframe.
+  have nothing acknowledged yet, so a loss then asks for a keyframe. After it, on a path that keeps losing packets some
+  band is nearly always broken, so the hold lasts half a second at most, and the screen goes on without that band
+  rather than stopping.
 - Every 50 ms `media` also sends the receiver feedback Apple's client sends (`RCTL`): what arrived, and the bandwidth
   it allows. The Mac raises the bitrate from its 20.8 Mbps floor only on this feedback, and keeps it at or below that
   bandwidth. `media::Bandwidth` estimates it from the trend of one-way delay and from heavy loss, as Apple's client
