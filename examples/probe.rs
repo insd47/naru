@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+const STATS_EVERY: u32 = 4;
+
 const USAGE: &str = "usage: probe <host> [user] [--port N] [--local-ports N,N] [--display 1280x800@2] [--unlock N] [--audio] [--out FILE] [--hevc] [--seconds N] [--handshake-only]";
 
 #[tokio::main]
@@ -180,6 +182,8 @@ async fn session(args: Args) -> Result<()> {
     let (mut frames, mut keyframes, mut bytes) = (0u64, 0u64, 0usize);
     let mut last_frame = None;
     let mut largest_bytes = 0;
+    // Screens shown and stats received since the last stats line
+    let (mut presents, mut reports) = (0u64, 0u32);
 
     loop {
         let event = tokio::select! {
@@ -255,7 +259,29 @@ async fn session(args: Args) -> Result<()> {
                     out.write_all(&unit.annex_b())?;
                 }
             }
-            Event::Stats(stats) => largest_bytes = stats.largest_bytes,
+            Event::Present => presents += 1,
+            Event::Stats(stats) => {
+                largest_bytes = stats.largest_bytes;
+                reports += 1;
+
+                // Stats arrive every 0.5 seconds; a line every 2 seconds shows a freeze and what the session did about it.
+                if reports == STATS_EVERY {
+                    let broken = stats.broken_bands.iter().map(|&broken| if broken { '1' } else { '0' });
+                    println!(
+                        "[{at}] presented {presents} | packets {}, missing {}, lost {} | broken bands {}, reported {} kbps, refreshes {}, keyframe requests {}, keyframes {}, acknowledged {}",
+                        stats.authenticated,
+                        stats.missing,
+                        stats.losses,
+                        broken.collect::<String>(),
+                        stats.bandwidth_kbps,
+                        stats.refresh_requests,
+                        stats.keyframe_requests,
+                        stats.keyframes,
+                        stats.acknowledgments,
+                    );
+                    (presents, reports) = (0, 0);
+                }
+            }
             Event::InputSource(source) => {
                 println!("[{at}] input source: {} (secure input {})", source.id, source.secure)
             }

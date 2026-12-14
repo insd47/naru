@@ -479,9 +479,15 @@ mod tests {
             filled: 0,
             losses: 0,
             delay_ms: 0,
+            broken_bands: Vec::new(),
+            bandwidth_kbps: 0,
+            refresh_requests: 0,
+            keyframe_requests: 0,
+            keyframes: 0,
+            acknowledgments: 0,
         };
 
-        Failure::from(&Error::NoMedia(stats))
+        Failure::from(&Error::NoMedia(Box::new(stats)))
     }
 
     #[test]

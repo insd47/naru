@@ -387,7 +387,7 @@ impl<'a> Engine<'a> {
     // lingers on the server.
     fn abort(&self) -> Error {
         self.control.abort();
-        Error::NoMedia(self.media.stats(self.negotiation.offers()))
+        Error::NoMedia(Box::new(self.media.stats(self.negotiation.offers())))
     }
 }
 

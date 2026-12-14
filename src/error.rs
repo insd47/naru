@@ -44,7 +44,7 @@ pub enum Error {
         "the server never started sending video ({} datagrams received, {} passed SRTP authentication, largest {} bytes, {} missing, {} lost, {} other streams)",
         .0.datagrams, .0.authenticated, .0.largest_bytes, .0.missing, .0.losses, .0.candidates
     )]
-    NoMedia(crate::MediaStats),
+    NoMedia(Box<crate::MediaStats>),
     #[error("the session has already ended")]
     Closed,
     #[error("connection failed at the {stage} stage")]
