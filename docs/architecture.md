@@ -83,11 +83,16 @@ runs one loop over three inputs: control messages from the Mac, UDP datagrams, a
   units in decoding order (`media::Group`). The Mac does not retransmit, so a gap waits only for late packets. H.264
   then keeps going without the lost unit and asks for a keyframe. For HEVC it reads each picture's reference set
   (`media::References`) to tell which pictures decode intact, as Apple's client does: it acknowledges (LTR) only intact
-  pictures, which tells the Mac what it may predict from, and asks for a refresh about once a frame while packets go
-  missing. Every picture still goes to the decoder, marked `AccessUnit::intact`, and the screen holds while any band
-  is broken until the Mac answers with pictures predicted from acknowledged ones, so it recovers whole and without a
-  keyframe. Before a stream's first whole screen, at the start and again after the Mac switches streams, a band may
-  have nothing acknowledged yet, so a loss then asks for a keyframe.
+  pictures, which tells the Mac what it may predict from. Every picture still goes to the decoder, marked
+  `AccessUnit::intact`, and the screen holds while any band is broken until the Mac answers with pictures predicted
+  from acknowledged ones, so it recovers whole and without a keyframe. Before a stream's first whole screen, at the
+  start and again after the Mac switches streams, a band may have nothing acknowledged yet, so a loss then asks for a
+  keyframe.
+- `media::Recovery` decides when to ask for those repairs, as Apple's client does. Each band has its own client SSRC,
+  the offer's video SSRC plus the band's number, and requests name the band by it. Each broken picture that arrives
+  asks for a refresh of its band, at most about once a frame; asking for every broken band at once makes the Mac send
+  refresh pictures for all of them beyond its target bitrate, more than a narrow path carries. A band still broken
+  after 15 seconds also gets a keyframe request every 250 ms, which the Mac answers within its target bitrate.
 - Every 50 ms `media` also sends the receiver feedback Apple's client sends (`RCTL`): what arrived, and the bandwidth
   it allows. The Mac raises the bitrate from its 20.8 Mbps floor only on this feedback, and keeps it at or below that
   bandwidth. `media::Bandwidth` estimates it from the trend of one-way delay and from heavy loss, as Apple's client
