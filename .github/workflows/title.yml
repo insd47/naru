@@ -2,7 +2,7 @@ name: Title
 
 # Pull requests are squashed, so the title becomes the commit on main and a line of CHANGELOG.md.
 on:
-  pull_request_target:
+  pull_request:
     types: [ opened, edited, reopened, synchronize ]
 
 permissions:
