@@ -68,16 +68,29 @@ pub fn keyframe_request(sender: u32, target: u32, sequence: u8) -> Vec<u8> {
     packet
 }
 
-/// Builds the refresh request Apple's client sends while it loses video: a legacy FIR (RFC 2032) of its own, naming the
-/// client's video SSRC and the picture size in pixels.
+/// Builds the refresh request Apple's client sends for a broken band: a legacy FIR (RFC 2032) of its own, naming the
+/// band's client SSRC and the picture size in pixels.
 ///
-/// - The server answers mostly with a picture predicted from older ones the client acknowledged, and now and then with
-///   a keyframe. The size is the encoder's: one band for HEVC.
+/// - Each band has its own client SSRC, the offer's video SSRC plus the band's number from the top. It tells the server
+///   which band to refresh.
+/// - The server answers with a picture of that band predicted from ones the client acknowledged. The size is the
+///   encoder's: one band for HEVC.
 pub fn refresh_request(sender: u32, size: (u16, u16)) -> Vec<u8> {
     let mut packet = header(0, LEGACY_FIR, 2);
     packet.extend_from_slice(&sender.to_be_bytes());
     packet.extend_from_slice(&size.0.to_be_bytes());
     packet.extend_from_slice(&size.1.to_be_bytes());
+    packet
+}
+
+/// Builds the keyframe request Apple's client sends for a band that stays broken: a bare legacy FIR (RFC 2032) naming
+/// the band's client SSRC.
+///
+/// - The server takes it as a keyframe request, discards those within about a second of the last ("too soon"), and
+///   answers with keyframes within its target bitrate.
+pub fn band_keyframe_request(sender: u32) -> Vec<u8> {
+    let mut packet = header(0, LEGACY_FIR, 1);
+    packet.extend_from_slice(&sender.to_be_bytes());
     packet
 }
 
@@ -139,8 +152,8 @@ fn header(count: u8, kind: u8, words: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Feedback, keyframe_request, ltr_acknowledgment, rate_feedback, receiver_report, refresh_request,
-        source_description,
+        Feedback, band_keyframe_request, keyframe_request, ltr_acknowledgment, rate_feedback, receiver_report,
+        refresh_request, source_description,
     };
 
     // Splits a compound packet into (type, format, length). The split reaches the end only if every length field is
@@ -188,6 +201,14 @@ mod tests {
         assert_eq!(
             packet,
             [0x80, 0xc0, 0, 2, 0x97, 0xb1, 0x0c, 0x13, 0x0d, 0xe8, 0x02, 0x00]
+        );
+    }
+
+    #[test]
+    fn band_keyframe_request_matches_apples_bare_legacy_fir() {
+        assert_eq!(
+            band_keyframe_request(0x7f2b_dd42),
+            [0x80, 0xc0, 0, 1, 0x7f, 0x2b, 0xdd, 0x42]
         );
     }
 

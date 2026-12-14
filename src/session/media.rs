@@ -1,7 +1,8 @@
 use super::{Event, MediaStats};
 use crate::error::Result;
 use crate::media::{
-    Assembled, AudioFrame, Bandwidth, Group, Lane, Playout, Routed, RtpPacket, SrtpContext, Streams, VideoCodec, rtcp,
+    Assembled, AudioFrame, Bandwidth, Group, Lane, Playout, Recovery, Repair, Routed, RtpPacket, SrtpContext, Streams,
+    VideoCodec, rtcp,
 };
 use crate::offer::Offer;
 use socket2::{Domain, Socket, Type};
@@ -20,10 +21,6 @@ const PUNCH_INTERVAL: Duration = Duration::from_millis(100);
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(250);
 const KEYFRAME_BACKOFF_LIMIT: Duration = Duration::from_secs(2);
 const QUIET_AFTER: Duration = Duration::from_millis(1500);
-
-// Apple's client asks for a refresh about once a frame while packets go missing, and stops as soon as they do not.
-// Each answer is a picture predicted from older ones, larger than usual, so asking more only loses more of them.
-const REFRESH_INTERVAL: Duration = Duration::from_millis(16);
 
 // Frame stall recovery. The server sends no video for a still screen, so recovery only runs when packets arrived
 // recently.
@@ -106,9 +103,9 @@ pub struct Media {
     fir_sequence: u8,
     // Keyframe requests sent since the last keyframe arrived
     unanswered: u32,
-    last_refresh_request: Option<Instant>,
-    // Missing sequence numbers counted when the last refresh was asked for
-    refreshed_missing: u64,
+    // When to ask for repairs of broken HEVC bands, and which bands had a picture since the last ask
+    recovery: Recovery,
+    arrived: Vec<bool>,
     // Picture size from the latest decoder config, which refresh requests name. Before the first it is not known yet
     // and goes out as 0.
     picture_size: (u16, u16),
@@ -117,8 +114,7 @@ pub struct Media {
     feedback_started: Option<Instant>,
     // The bandwidth in the last receiver feedback
     reported_kbps: u16,
-    // Counts for the stats, which tell why media did not start or froze. Missing sequence numbers also drive refresh
-    // requests.
+    // Counts for the stats, which tell why media did not start or froze
     datagrams: u64,
     authenticated: u64,
     largest_bytes: u32,
@@ -155,8 +151,8 @@ impl Media {
             last_keyframe_request: None,
             fir_sequence: 0,
             unanswered: 0,
-            last_refresh_request: None,
-            refreshed_missing: 0,
+            recovery: Recovery::new(usize::from(codec.bands())),
+            arrived: vec![false; usize::from(codec.bands())],
             picture_size: (0, 0),
             bandwidth: Bandwidth::default(),
             feedback_started: None,
@@ -210,6 +206,7 @@ impl Media {
                 // the previous generation's references.
                 self.filled += self.group.as_ref().map_or(0, Group::filled);
                 self.group = Some(Group::new(self.codec, base));
+                self.recovery = Recovery::new(usize::from(self.codec.bands()));
                 self.playout.restart(Lane::Video);
                 packets
             }
@@ -227,6 +224,7 @@ impl Media {
             self.bandwidth.lose(now, missing);
         }
         self.drain(now, events).await;
+        self.repair(now).await;
     }
 
     /// Handles a datagram received on the audio port, skipping server RTCP that arrives on the same port.
@@ -279,6 +277,9 @@ impl Media {
                 }
                 Assembled::Frame { unit, donl } => {
                     self.last_frame = Some(now);
+                    if let Some(arrived) = self.arrived.get_mut(usize::from(unit.band)) {
+                        *arrived = true;
+                    }
                     self.stall_resets = 0;
                     self.streams.mark_frame(now);
                     if unit.keyframe {
@@ -309,14 +310,9 @@ impl Media {
             }
         }
 
-        // H.264 asks on every drain until a keyframe arrives, and HEVC while packets go missing. The intervals space
-        // the requests out.
+        // Asks on every drain until a keyframe arrives. The interval spaces the requests out.
         if self.awaiting_keyframe {
             self.send_keyframe_request(now).await;
-        }
-
-        if self.codec == VideoCodec::Hevc && self.missing > self.refreshed_missing {
-            self.request_refresh(now).await;
         }
 
         self.release(now, events);
@@ -478,21 +474,28 @@ impl Media {
         }
     }
 
-    // Asks for pictures predicted only from acknowledged ones, at most once a frame.
-    async fn request_refresh(&mut self, now: Instant) {
-        if self
-            .last_refresh_request
-            .is_some_and(|last| now.duration_since(last) < REFRESH_INTERVAL)
-        {
+    // Asks the Mac to repair broken HEVC bands, each by its own client SSRC. Called as video arrives, so nothing is
+    // asked while nothing arrives, as with Apple's client.
+    async fn repair(&mut self, now: Instant) {
+        let Some(group) = self.group.as_ref().filter(|_| self.codec == VideoCodec::Hevc) else {
             return;
+        };
+        let repairs = self.recovery.repairs(now, group.broken(), &self.arrived);
+        self.arrived.fill(false);
+
+        for repair in repairs {
+            let request = match repair {
+                Repair::Refresh(band) => {
+                    self.refresh_requests += 1;
+                    rtcp::refresh_request(self.video_ssrc.wrapping_add(band.into()), self.picture_size)
+                }
+                Repair::Keyframe(band) => {
+                    self.keyframe_requests += 1;
+                    rtcp::band_keyframe_request(self.video_ssrc.wrapping_add(band.into()))
+                }
+            };
+            self.send_video_rtcp(&request).await;
         }
-
-        self.last_refresh_request = Some(now);
-        self.refreshed_missing = self.missing;
-        self.refresh_requests += 1;
-
-        self.send_video_rtcp(&rtcp::refresh_request(self.video_ssrc, self.picture_size))
-            .await;
     }
 
     // Doubles while requests go unanswered, so a keyframe already on its way can arrive before the next request.
