@@ -165,7 +165,11 @@ final class Video: @unchecked Sendable {
                 received (10 s): frames \(c.frames) (dropped \(c.dropped)), presented \(c.presented) \
                 (longest gap \(Self.milliseconds(c.longestPresentGap), privacy: .public)), decode \
                 \(Self.milliseconds(c.decoding / max(c.frames, 1)), privacy: .public) avg \
-                \(Self.milliseconds(c.slowestDecode), privacy: .public) max | missing \(stats.missing), lost \(stats.losses), held \(stats.delayMs) ms
+                \(Self.milliseconds(c.slowestDecode), privacy: .public) max | packets \(stats.authenticated), \
+                missing \(stats.missing), lost \(stats.losses), held \(stats.delayMs) ms | broken bands \
+                \(stats.brokenBands.map { $0 ? "1" : "0" }.joined(), privacy: .public), reported \
+                \(stats.bandwidthKbps) kbps, refreshes \(stats.refreshRequests), keyframe requests \
+                \(stats.keyframeRequests), keyframes \(stats.keyframes), acknowledged \(stats.acknowledgments)
                 """)
             counts = Counts(lastPresented: c.lastPresented)
         }

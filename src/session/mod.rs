@@ -165,7 +165,7 @@ pub enum Event {
 
 /// Media reception stats. When the screen freezes, they tell whether the server stopped sending or received packets
 /// were dropped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MediaStats {
     /// Datagrams received on the video port from the server address, including RTCP
     pub datagrams: u64,
@@ -190,6 +190,19 @@ pub struct MediaStats {
     pub losses: u64,
     /// How long media is currently held back so that a network that pauses doesn't make it skip
     pub delay_ms: u32,
+    /// Whether each band's latest picture was lost or does not decode intact, from the top. The screen holds while any
+    /// is. Empty before the first stream.
+    pub broken_bands: Vec<bool>,
+    /// The bandwidth last reported to the Mac in the receiver feedback. The Mac keeps its bitrate at or below it.
+    pub bandwidth_kbps: u16,
+    /// Refresh requests sent, which the Mac answers with pictures predicted from acknowledged ones
+    pub refresh_requests: u64,
+    /// Keyframe requests sent, repeats included
+    pub keyframe_requests: u64,
+    /// Keyframes received
+    pub keyframes: u64,
+    /// Intact pictures acknowledged to the Mac (LTR), which it may predict from
+    pub acknowledgments: u64,
 }
 
 /// The channel the session sends events through. It remembers the last announced stage and reports failures as failures

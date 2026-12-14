@@ -117,6 +117,11 @@ impl Group {
         self.presented
     }
 
+    /// Whether each band's latest picture was lost or does not decode intact, from the top
+    pub fn broken(&self) -> &[bool] {
+        &self.broken
+    }
+
     /// When `next()` must be called again, or `None` when nothing is waiting
     pub fn deadline(&self) -> Option<Instant> {
         let waiting = self.waiting.values().map(|waiting| waiting.since + MAX_WAIT).min();

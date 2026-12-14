@@ -115,6 +115,8 @@ pub struct Media {
     bandwidth: Bandwidth,
     // When the first receiver feedback went out, the start of its clock
     feedback_started: Option<Instant>,
+    // The bandwidth in the last receiver feedback
+    reported_kbps: u16,
     // Counts for the stats, which tell why media did not start or froze. Missing sequence numbers also drive refresh
     // requests.
     datagrams: u64,
@@ -123,6 +125,10 @@ pub struct Media {
     missing: u64,
     filled: u64,
     losses: u64,
+    refresh_requests: u64,
+    keyframe_requests: u64,
+    keyframes: u64,
+    acknowledgments: u64,
 }
 
 impl Media {
@@ -154,12 +160,17 @@ impl Media {
             picture_size: (0, 0),
             bandwidth: Bandwidth::default(),
             feedback_started: None,
+            reported_kbps: 0,
             datagrams: 0,
             authenticated: 0,
             largest_bytes: 0,
             missing: 0,
             filled: 0,
             losses: 0,
+            refresh_requests: 0,
+            keyframe_requests: 0,
+            keyframes: 0,
+            acknowledgments: 0,
         }
     }
 
@@ -271,6 +282,7 @@ impl Media {
                     self.stall_resets = 0;
                     self.streams.mark_frame(now);
                     if unit.keyframe {
+                        self.keyframes += 1;
                         self.awaiting_keyframe = false;
                         self.unanswered = 0;
                     }
@@ -369,6 +381,15 @@ impl Media {
             filled: self.filled + self.group.as_ref().map_or(0, Group::filled),
             losses: self.losses,
             delay_ms: u32::try_from(self.playout.delay().as_millis()).unwrap_or(u32::MAX),
+            broken_bands: self
+                .group
+                .as_ref()
+                .map_or_else(Vec::new, |group| group.broken().to_vec()),
+            bandwidth_kbps: self.reported_kbps,
+            refresh_requests: self.refresh_requests,
+            keyframe_requests: self.keyframe_requests,
+            keyframes: self.keyframes,
+            acknowledgments: self.acknowledgments,
         }
     }
 
@@ -417,6 +438,7 @@ impl Media {
             received: self.authenticated,
             bandwidth_kbps: self.bandwidth.kbps(now),
         };
+        self.reported_kbps = feedback.bandwidth_kbps;
 
         self.send_video_rtcp(&rtcp::rate_feedback(self.video_ssrc, &feedback))
             .await;
@@ -447,6 +469,7 @@ impl Media {
 
         self.last_keyframe_request = Some(now);
         self.unanswered += 1;
+        self.keyframe_requests += 1;
         let request = rtcp::keyframe_request(self.video_ssrc, target, self.fir_sequence);
 
         // The audio port is where the server has answered this bundle with keyframes.
@@ -466,6 +489,7 @@ impl Media {
 
         self.last_refresh_request = Some(now);
         self.refreshed_missing = self.missing;
+        self.refresh_requests += 1;
 
         self.send_video_rtcp(&rtcp::refresh_request(self.video_ssrc, self.picture_size))
             .await;
@@ -478,6 +502,7 @@ impl Media {
     }
 
     async fn acknowledge(&mut self, donl: u16) {
+        self.acknowledgments += 1;
         self.send_video_rtcp(&rtcp::ltr_acknowledgment(self.video_ssrc, donl))
             .await;
     }
