@@ -20,11 +20,24 @@ internal static partial class Displays
 
     /// <summary>The virtual display for a screen area of this many device-independent pixels.</summary>
     public static DisplayMode Mode(double width, double height, double scale) =>
-        new((uint)Math.Max(1, Math.Round(width)), (uint)Math.Max(1, Math.Round(height)), scale > 1 ? 2.0 : 1.0);
+        new((uint)Math.Max(1, Math.Round(width)), (uint)Math.Max(1, Math.Round(height)), MacScale(scale));
 
-    /// <summary>Size in device-independent pixels of the screen area of a new session window: most of the work area, below the bar.</summary>
-    public static (int Width, int Height) Default(RectInt32 workArea, double scale) =>
-        ((int)(workArea.Width * 0.8 / scale), (int)(workArea.Height * 0.8 / scale - SessionWindow.BarHeight));
+    /// <summary>
+    /// The largest screen area in device-independent pixels the Mac streams for, on a monitor with this work area and
+    /// scale. A portrait monitor gets the portrait limit.
+    /// </summary>
+    public static (int Width, int Height) Largest(RectInt32 workArea, double scale)
+    {
+        var largest = NaruMethods.LargestDisplay(workArea.Height > workArea.Width, MacScale(scale));
+        return ((int)largest.Width, (int)largest.Height);
+    }
+
+    /// <summary>Size in device-independent pixels of the screen area of a new session window: most of the work area, below the bar, within the largest.</summary>
+    public static (int Width, int Height) Default(RectInt32 workArea, double scale)
+    {
+        var largest = Largest(workArea, scale);
+        return (Math.Min((int)(workArea.Width * 0.8 / scale), largest.Width), Math.Min((int)(workArea.Height * 0.8 / scale - SessionWindow.BarHeight), largest.Height));
+    }
 
     /// <summary>The virtual display for a new session window on the monitor showing this window.</summary>
     public static DisplayMode Initial(AppWindow window)
@@ -34,6 +47,8 @@ internal static partial class Displays
         var (width, height) = Default(area, scale);
         return Mode(width, height, scale);
     }
+
+    private static double MacScale(double scale) => scale > 1 ? 2.0 : 1.0;
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);

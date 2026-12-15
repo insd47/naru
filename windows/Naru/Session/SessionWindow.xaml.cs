@@ -248,6 +248,7 @@ internal sealed partial class SessionWindow : Window
     private void OnSurfaceChanged()
     {
         Correct();
+        Limit();
         Freeze();
         session.Connection.Video.Resize(PixelWidth, PixelHeight, Scale);
         PlaceCursors();
@@ -337,6 +338,23 @@ internal sealed partial class SessionWindow : Window
         }
     }
 
+    // The window stops growing where the Mac's display would pass the largest it streams, as Screen Sharing's window
+    // does, rather than leaving black bars around a smaller picture. The cap counts the frame and the bar by how much the
+    // window is larger than its screen area, so it is measured only while the window is neither full screen nor still
+    // laying out a new size. Full screen fills the monitor regardless, and the picture fits it.
+    private void Limit()
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter || Surface.ActualWidth == 0 || Surface.ActualHeight == 0)
+        {
+            return;
+        }
+
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        var (width, height) = Displays.Largest(area, Scale);
+        presenter.PreferredMaximumWidth = AppWindow.Size.Width + (int)Math.Floor((width - Surface.ActualWidth) * Scale);
+        presenter.PreferredMaximumHeight = AppWindow.Size.Height + (int)Math.Floor((height - Surface.ActualHeight) * Scale);
+    }
+
     private void Center()
     {
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
@@ -351,6 +369,12 @@ internal sealed partial class SessionWindow : Window
         try
         {
             chrome.Follow(args);
+
+            // A monitor of another orientation has another limit. A new size is measured once its layout runs.
+            if (args.DidPositionChange && !args.DidSizeChange)
+            {
+                Limit();
+            }
 
             // In full screen the screen spans both rows, under the title bar's overlay.
             if (args.DidPresenterChange)
