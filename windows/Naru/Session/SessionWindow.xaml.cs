@@ -135,6 +135,7 @@ internal sealed partial class SessionWindow : Window
         Screen.PointerCanceled += OnPointerEnded;
         Screen.PointerCaptureLost += OnPointerEnded;
         Screen.PointerWheelChanged += OnWheel;
+        Screen.PointerExited += (_, _) => chrome.Leave();
     }
 
     private bool FullScreen => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;

@@ -18,6 +18,7 @@ namespace Naru.Session;
 /// <list type="bullet">
 /// <item>The whole bar drags the window, except the buttons, whose rectangles pass clicks through. The right edge keeps room for the caption buttons.</item>
 /// <item>In full screen it is a bar of buttons that drags nothing. As in Screen Sharing on the Mac, it slides down when the pointer rests at the top edge for half a second, moving the screen down by its height rather than covering it, and hides when the pointer leaves. The screen moves rather than shrinks, since a new size would resize the Mac's display.</item>
+/// <item>In full screen the content starts one pixel below the window's top, so a pointer pushed against the edge rests on the window itself and the screen only hears it leave. Leaving and the end of the wait are checked against the system cursor, so a pointer that went to another window or monitor does not count.</item>
 /// <item>Both slide with the motion WinUI's own controls use. They move by render transforms, which input follows, since the screen's composition visual already belongs to the touchpad.</item>
 /// <item>Call only on the UI thread.</item>
 /// </list>
@@ -37,6 +38,7 @@ internal sealed class Chrome
     private RectInt32[] passthrough = [];
     private bool applying;
     private bool closed;
+    private bool pressed;
     private bool revealed = true;
 
     public Chrome(Window window, Grid bar, FrameworkElement[] buttons, FrameworkElement inset, UIElement screen)
@@ -56,7 +58,13 @@ internal sealed class Chrome
         revealing = window.DispatcherQueue.CreateTimer();
         revealing.Interval = RevealDelay;
         revealing.IsRepeating = false;
-        revealing.Tick += (_, _) => Reveal(true);
+        revealing.Tick += (_, _) =>
+        {
+            if (AtTopEdge())
+            {
+                Reveal(true);
+            }
+        };
 
         bar.PointerExited += (_, _) => Reveal(false);
         bar.SizeChanged += (_, _) =>
@@ -99,6 +107,8 @@ internal sealed class Chrome
     /// <summary>The pointer moved over the screen. In full screen, resting at the top edge slides the bar down, except mid-drag.</summary>
     public void Hover(Point position, bool pressed)
     {
+        this.pressed = pressed;
+
         if (!FullScreen || revealed)
         {
             return;
@@ -114,6 +124,15 @@ internal sealed class Chrome
         else
         {
             revealing.Stop();
+        }
+    }
+
+    /// <summary>The pointer left the screen. In full screen it may have gone onto the window's top row.</summary>
+    public void Leave()
+    {
+        if (FullScreen && !revealed && !pressed && !revealing.IsRunning && AtTopEdge())
+        {
+            revealing.Start();
         }
     }
 
@@ -137,6 +156,14 @@ internal sealed class Chrome
         revealed = visible;
         Place();
     }
+
+    // Whether the system cursor is on this window's top two DIPs, with nothing in front of it. A pointer that went on to
+    // another window or a monitor above is not.
+    private bool AtTopEdge() =>
+        window.Content.XamlRoot is { } root
+        && Native.GetCursorPos(out var cursor)
+        && Native.GetAncestor(Native.WindowFromPoint(cursor), Native.GaRoot) == Microsoft.UI.Win32Interop.GetWindowFromWindowId(window.AppWindow.Id)
+        && cursor.Y - window.AppWindow.Position.Y <= 2 * root.RasterizationScale;
 
     // In full screen the screen sits under the bar, so it moves down by the bar's height while the bar shows, and the
     // bar hides above the window, where it takes no clicks.
