@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Naru.Session;
 
-/// <summary>Win32 functions and constants for keyboard capture, keyboard layouts, the IME, and wheel settings.</summary>
+/// <summary>Win32 functions and constants for keyboard capture, keyboard layouts, the IME, wheel settings, and the cursor's position.</summary>
 internal static unsafe partial class Native
 {
     public const int WhKeyboardLl = 13;
@@ -11,6 +11,7 @@ internal static unsafe partial class Native
     public const uint LlkhfExtended = 0x01;
     public const uint LlkhfInjected = 0x10;
     public const uint ImeCmodeNative = 0x1;
+    public const uint GaRoot = 2;
 
     public const uint VkCancel = 0x03;
     public const uint VkBack = 0x08;
@@ -46,6 +47,14 @@ internal static unsafe partial class Native
     public const uint SpiGetWheelScrollChars = 0x006C;
     private const uint WheelPageScroll = uint.MaxValue;
 
+    /// <summary>A screen position in physical pixels (POINT)</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CursorPoint
+    {
+        public int X;
+        public int Y;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct KbdLlHookStruct
     {
@@ -71,6 +80,16 @@ internal static unsafe partial class Native
 
     [LibraryImport("user32.dll")]
     public static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetCursorPos(out CursorPoint point);
+
+    [LibraryImport("user32.dll")]
+    public static partial nint WindowFromPoint(CursorPoint point);
+
+    [LibraryImport("user32.dll")]
+    public static partial nint GetAncestor(nint window, uint flags);
 
     [LibraryImport("user32.dll")]
     public static partial uint GetWindowThreadProcessId(nint window, nint processId);
