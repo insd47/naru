@@ -85,6 +85,14 @@ impl From<DisplayMode> for crate::DisplayConfig {
     }
 }
 
+/// The largest virtual display the Mac streams at this scale, landscape or portrait. A larger mode is shrunk to fit it,
+/// so a client whose screen area can grow past it should stop there, as Screen Sharing's window does.
+#[uniffi::export]
+pub fn largest_display(portrait: bool, scale: f64) -> DisplayMode {
+    let (width, height) = Mode::largest(portrait, scale);
+    DisplayMode { width, height, scale }
+}
+
 /// An event the session reports
 #[derive(uniffi::Enum)]
 pub enum Event {

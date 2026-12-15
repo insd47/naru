@@ -123,6 +123,15 @@ impl Mode {
 
         Self::new((shrink(logical.0), shrink(logical.1)), scale)
     }
+
+    /// The largest logical size whose pixels fit the server's limit at this scale.
+    pub fn largest(portrait: bool, scale: f64) -> (u32, u32) {
+        let (long, short) = MAX_PIXELS;
+        let (width, height) = if portrait { (short, long) } else { (long, short) };
+        let fit = |value: u32| ((f64::from(value) / scale).floor() as u32).max(1);
+
+        (fit(width), fit(height))
+    }
 }
 
 // Pixel limit for this orientation
@@ -182,5 +191,13 @@ mod tests {
 
         assert_eq!(Mode::fitting((2000, 1200), 2.0).pixels, (3600, 2160));
         assert_eq!(Mode::fitting((1200, 2400), 2.0).pixels, (1920, 3840));
+    }
+
+    #[test]
+    fn the_largest_mode_fills_the_limit() {
+        assert_eq!(Mode::largest(false, 2.0), (1920, 1080));
+        assert_eq!(Mode::largest(true, 2.0), (1080, 1920));
+        assert_eq!(Mode::largest(false, 1.0), (3840, 2160));
+        assert_eq!(Mode::new(Mode::largest(false, 2.0), 2.0).pixels, (3840, 2160));
     }
 }
