@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+## [0.1.4](https://github.com/insd47/naru/compare/v0.1.3...v0.1.4) - 2026-12-15
+
+### All
+
+#### Fixed
+- stop the windows session window past the largest display the mac streams ([#44](https://github.com/insd47/naru/pull/44))
+
+### Windows
+
+#### Fixed
+- slide the full-screen toolbar down with the pointer at the very top ([#45](https://github.com/insd47/naru/pull/45))
 ## [0.1.3](https://github.com/insd47/naru/compare/v0.1.2...v0.1.3) - 2026-12-14
 
 ### All
