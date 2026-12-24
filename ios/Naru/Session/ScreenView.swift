@@ -435,6 +435,12 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
 
         self.language = language
         connection?.setInputLanguage(language)
+
+        // With the Mac's input source following, the switch commits what the Mac composed. `Typing` sees that from the
+        // Mac's next source, but a delete made at once can leave before that source arrives.
+        if syncsLanguage {
+            onScreen.reset()
+        }
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

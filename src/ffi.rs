@@ -464,7 +464,8 @@ impl From<crate::touchpad::Gesture> for Gesture {
 /// - Each character goes with the key that types it on the Mac's layout for the language, with Shift held when that
 ///   key needs it, as from a hardware keyboard.
 /// - It knows nothing of the session. The client sends the keys it returns with `key`, in order, and calls `reset`
-///   when the Mac's composition may have ended some other way: a click, or a hardware key.
+///   when the Mac's composition may have ended some other way: a click, a hardware key, or a language switch the Mac
+///   follows. A new input source in an edit's `source` ends it too.
 #[derive(uniffi::Object)]
 pub struct Typing {
     typing: Mutex<crate::keyboard::Typing>,

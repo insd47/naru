@@ -154,7 +154,8 @@ An on-screen keyboard has no physical keys, only the text its input method write
 again the syllable it composes at each jamo, while the Mac's input method composes from the jamo typed, so `Typing`
 sends Hangul as the Dubeolsik jamo that type it, and a syllable written again as the jamo that changed at its end. Each
 character goes with the key that types it on the Mac's layout for the language, with Shift held when that key needs it,
-so it reaches the Mac like a hardware key, and in secure input as that key's Latin letter. On the iPad the keyboard
+so it reaches the Mac like a hardware key, and in secure input as that key's Latin letter. Korean goes as Dubeolsik
+only: a Mac on a Sebeolsik source has no key for those jamo, so they go as keysyms alone. On the iPad the keyboard
 shows from the title bar's keyboard button; its text comes with no key pressed, which tells it from a hardware
 keyboard's.
 

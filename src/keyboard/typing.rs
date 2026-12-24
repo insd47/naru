@@ -27,13 +27,16 @@ pub struct Key {
 /// - Each character goes with the key that types it on the Mac's layout for the language, with Shift held when that
 ///   key needs it, as from a hardware keyboard. A character no key types goes as its keysym alone.
 /// - It remembers what it wrote, to know what an edit deletes, and whether the Mac still composes the last of it.
-///   Anything else that ends the Mac's composition, such as a click or a hardware key, is told with [`Typing::reset`].
+///   A new input source on the Mac ends its composition, which it sees from the source each edit is given. Anything
+///   else that ends it, such as a click or a hardware key, is told with [`Typing::reset`].
 #[derive(Debug, Default)]
 pub struct Typing {
     // What it wrote, latest last
     written: Vec<char>,
     // Whether the Mac's input method composes the last character written, from the jamo it was sent
     composing: bool,
+    // The ID of the Mac's input source at the last edit that knew it
+    source: Option<String>,
 }
 
 impl Typing {
@@ -46,18 +49,25 @@ impl Typing {
         language: Option<&str>,
         source: Option<&InputSource>,
     ) -> Vec<Key> {
+        // Switching input sources commits what the Mac composed, whether the switch came from here or from the Mac.
+        if let Some(source) = source
+            && self.source.replace(source.id.clone()).is_some_and(|id| id != source.id)
+        {
+            self.composing = false;
+        }
+
         let known = deleted.min(self.written.len());
         let unknown = deleted - known;
         let old = self.written.split_off(self.written.len() - known);
-        let new: Vec<char> = text.chars().collect();
+        let inserted: Vec<char> = text.chars().collect();
 
         // Characters deleted and inserted again stay.
         let same = if unknown == 0 {
-            old.iter().zip(&new).take_while(|(old, new)| old == new).count()
+            old.iter().zip(&inserted).take_while(|(old, new)| old == new).count()
         } else {
             0
         };
-        let (old, new) = (&old[same..], &new[same..]);
+        let (old, new) = (&old[same..], &inserted[same..]);
         let mut after: Vec<char> = new.iter().copied().flat_map(strokes).collect();
 
         let (backspaces, kept) = match old {
@@ -107,7 +117,7 @@ impl Typing {
             None => self.composing && (kept > 0 || (unknown == 0 && old.is_empty())),
         };
 
-        self.written.extend_from_slice(new);
+        self.written.extend_from_slice(&inserted);
         let excess = self.written.len().saturating_sub(REMEMBERED);
         self.written.drain(..excess);
         keys
@@ -368,6 +378,34 @@ mod tests {
         assert_eq!(pressed(&typing.edit(1, "각", KOREAN, None)), "ㄱ");
         typing.reset();
         assert_eq!(pressed(&typing.edit(1, "가", KOREAN, None)), "⌫");
+    }
+
+    // Switching to English on the iPad switches the Mac too, with Sync Keyboard Language on, and the Mac commits the
+    // syllable it composed: deleting it takes one backspace, and the syllables before it stay.
+    #[test]
+    fn a_new_input_source_ends_the_composition() {
+        let mut typing = Typing::default();
+        let korean = korean_mac(false);
+        let abc = InputSource {
+            id: "com.apple.keylayout.ABC".into(),
+            secure: false,
+        };
+
+        assert_eq!(
+            pressed(&typing.edit(0, "안녕한", KOREAN, Some(&korean))),
+            "ㅇㅏㄴㄴㅕㅇㅎㅏㄴ"
+        );
+        assert_eq!(pressed(&typing.edit(1, "", ENGLISH, Some(&abc))), "⌫");
+    }
+
+    // What an edit deletes and writes again is still known to the next edit, which then changes only its end.
+    #[test]
+    fn characters_written_again_are_remembered() {
+        let mut typing = Typing::default();
+        typing.edit(0, "ab", ENGLISH, None);
+
+        assert_eq!(pressed(&typing.edit(2, "abc", ENGLISH, None)), "c");
+        assert_eq!(pressed(&typing.edit(3, "abd", ENGLISH, None)), "⌫d");
     }
 
     #[test]
