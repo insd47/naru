@@ -60,5 +60,5 @@ for how the apps and their shared Rust core fit together.
 
 ## License
 
-Naru is available under the [MIT License](LICENSE). It is not affiliated with or endorsed by Apple. Mac, iPad, macOS,
-and iPadOS are trademarks of Apple Inc.
+Naru's source code is available under the [Mozilla Public License 2.0](LICENSE). Naru is not affiliated with or
+endorsed by Apple. Mac, iPad, macOS, and iPadOS are trademarks of Apple Inc.
