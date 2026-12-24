@@ -63,6 +63,9 @@ An app opens a session with `Session::connect(config, listener)` and gets events
 - `Touchpad` turns fingers on a screen into trackpad gestures (cursor moves, clicks, scroll, magnify). It knows nothing
   of the session: the app moves its own cursor, clamped to the screen, and sends the gestures like any other pointer
   and scroll.
+- `Typing` turns what an on-screen keyboard writes into the keys a hardware keyboard would press for it. The app passes
+  each edit of its input method, the characters deleted before the caret and the text inserted, and sends the keys it
+  returns. Like `Touchpad` it knows nothing of the session, so the app calls `reset` after a click or a hardware key.
 - `character(latin, language, source)` is a pure function over the Mac's keyboard layouts: what a Latin key types in a
   language, given the Mac's input source from the latest `Source` event. It follows the Mac's secure input (Latin) and
   its own layout of that language (Sebeolsik, Kana typing), and returns nothing for languages typed in Latin.
@@ -146,6 +149,14 @@ the same as with Apple's client; without the key code it typed separate jamo.
 iPadOS applies a hardware keyboard language switch only when its text system sees the next key, and that key's
 `UIKey.characters` is still in the old language. The iPad app therefore passes typing keys to the text system first and
 reads the input language afterwards, which is already the new one.
+
+An on-screen keyboard has no physical keys, only the text its input method writes. A Korean one deletes and inserts
+again the syllable it composes at each jamo, while the Mac's input method composes from the jamo typed, so `Typing`
+sends Hangul as the Dubeolsik jamo that type it, and a syllable written again as the jamo that changed at its end. Each
+character goes with the key that types it on the Mac's layout for the language, with Shift held when that key needs it,
+so it reaches the Mac like a hardware key, and in secure input as that key's Latin letter. On the iPad the keyboard
+shows from the title bar's keyboard button; its text comes with no key pressed, which tells it from a hardware
+keyboard's.
 
 ## Momentum on each platform
 

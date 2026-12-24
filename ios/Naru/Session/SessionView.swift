@@ -98,6 +98,15 @@ final class StageController: UIViewController, UINavigationBarDelegate, UIGestur
         self.hidesBar = hidesBar
         super.init(nibName: nil, bundle: nil)
 
+        // iPadOS has no other way to bring the on-screen keyboard to a view that is not a text field.
+        let keyboard = UIBarButtonItem(title: "Show Keyboard", image: UIImage(systemName: "keyboard"), primaryAction: UIAction { [screen] _ in
+            screen.setKeyboard(!screen.showsKeyboard)
+        })
+        screen.onKeyboard = { [weak keyboard] shown in
+            keyboard?.title = shown ? "Hide Keyboard" : "Show Keyboard"
+            keyboard?.image = UIImage(systemName: shown ? "keyboard.chevron.compact.down" : "keyboard")
+        }
+
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Connections", image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { _ in session.presented = false })
         navigationItem.rightBarButtonItems = [
@@ -108,6 +117,7 @@ final class StageController: UIViewController, UINavigationBarDelegate, UIGestur
                     completion(groups.map { group in UIMenu(options: .displayInline, children: group.map { $0.action(session) }) })
                 },
             ])),
+            keyboard,
             // Screen Sharing's toolbar has these three. App Windows stays in the View menu, since Mission Control shows the same windows.
             UIBarButtonItem(title: "Desktop", image: UIImage(systemName: "menubar.dock.rectangle"), primaryAction: UIAction { _ in session.toggle(.desktop) }),
             UIBarButtonItem(title: "Mission Control", image: UIImage(systemName: "rectangle.3.group"), primaryAction: UIAction { _ in session.toggle(.missionControl) }),

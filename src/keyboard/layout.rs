@@ -45,7 +45,7 @@ fn table(id: &str) -> Option<&'static Table> {
 }
 
 // Latin-1 maps to its character code; anything else is a Unicode keysym.
-fn keysym(char: char) -> u32 {
+pub(super) fn keysym(char: char) -> u32 {
     match u32::from(char) {
         code @ (0x20..=0x7e | 0xa0..=0xff) => code,
         code => 0x0100_0000 + code,
