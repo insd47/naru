@@ -25,7 +25,8 @@ pub struct Key {
 ///   inserts again the syllable it composes at each jamo. The Mac's input method composes from the jamo typed, so
 ///   Hangul goes as the Dubeolsik jamo that type it, and a syllable written again as the jamo that changed at its end.
 /// - Each character goes with the key that types it on the Mac's layout for the language, with Shift held when that
-///   key needs it, as from a hardware keyboard. A character no key types goes as its keysym alone.
+///   key needs it, as from a hardware keyboard. A character no key types goes as its keysym alone, and one outside
+///   the Basic Multilingual Plane, such as most emoji, does not go: the Mac types another character for it.
 /// - It remembers what it wrote, to know what an edit deletes, and whether the Mac still composes the last of it.
 ///   A new input source on the Mac ends its composition, which it sees from the source each edit is given. Anything
 ///   else that ends it, such as a click or a hardware key, is told with [`Typing::reset`].
@@ -59,7 +60,9 @@ impl Typing {
         let known = deleted.min(self.written.len());
         let unknown = deleted - known;
         let old = self.written.split_off(self.written.len() - known);
-        let inserted: Vec<char> = text.chars().collect();
+        // The Mac types another character for one outside the Basic Multilingual Plane, as an emoji typed from an iPad
+        // showed, so those are left out as if never written: a delete after one then takes what the Mac shows.
+        let inserted: Vec<char> = text.chars().filter(|&char| u32::from(char) <= 0xffff).collect();
 
         // Characters deleted and inserted again stay.
         let same = if unknown == 0 {
@@ -444,9 +447,18 @@ mod tests {
         assert_eq!(pressed(&typing.edit(1, ". ", ENGLISH, None)), "⌫. ");
     }
 
+    // The Mac mistypes a character outside the Basic Multilingual Plane, so it is not sent, and nothing is deleted for
+    // it afterwards.
+    #[test]
+    fn characters_outside_the_basic_plane_do_not_go() {
+        let mut typing = Typing::default();
+        assert_eq!(pressed(&typing.edit(0, "a😀", ENGLISH, None)), "a");
+        assert_eq!(pressed(&typing.edit(1, "", ENGLISH, None)), "⌫");
+    }
+
     #[test]
     fn characters_no_key_types_go_alone() {
-        let keys = Typing::default().edit(0, "é😀", ENGLISH, None);
+        let keys = Typing::default().edit(0, "é☺", ENGLISH, None);
         assert_eq!(
             keys[0],
             Key {
@@ -458,7 +470,7 @@ mod tests {
         assert_eq!(
             keys[2],
             Key {
-                keysym: 0x0101_f600,
+                keysym: 0x0100_263a,
                 usage: None,
                 down: true
             }
