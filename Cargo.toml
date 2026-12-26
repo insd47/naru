@@ -46,7 +46,7 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 rust-version = "1.98"
-license = "MIT"
+license = "MPL-2.0"
 publish = false
 
 # Crypto crates stay on the same RustCrypto generation as `rsa` 0.9; mixing generations makes their traits incompatible.
