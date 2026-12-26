@@ -13,13 +13,14 @@ struct SessionView: View {
     @Environment(SessionController.self) private var session
     @State private var fillsScreen = false
     @State private var pointing = GCMouse.pointing
+    @State private var hasKeyboard = GCKeyboard.coalesced != nil
 
     var body: some View {
         let hidesBar = fillsScreen && pointing
 
         ScreenStage(
             session: session, connection: session.connection, layout: session.layout, cursor: session.cursor,
-            syncsLanguage: session.syncsKeyboardLanguage, hidesBar: hidesBar
+            syncsLanguage: session.syncsKeyboardLanguage, hidesBar: hidesBar, hasKeyboard: hasKeyboard
         )
         .id(hidesBar)
         .ignoresSafeArea()
@@ -41,6 +42,8 @@ struct SessionView: View {
         .onReceive(NotificationCenter.default.publisher(for: .GCMouseDidDisconnect)) { note in
             pointing = GCMouse.pointing(without: note.object as? GCMouse)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in hasKeyboard = true }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in hasKeyboard = false }
     }
 }
 
@@ -53,6 +56,7 @@ private struct ScreenStage: UIViewControllerRepresentable {
     let cursor: SessionController.Cursor?
     let syncsLanguage: Bool
     let hidesBar: Bool
+    let hasKeyboard: Bool
 
     func makeCoordinator() -> StageController {
         StageController(session: session, hidesBar: hidesBar)
@@ -66,6 +70,7 @@ private struct ScreenStage: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIViewController, context: Context) {
         let stage = context.coordinator
         stage.navigationItem.title = session.state?.host.title
+        stage.hasKeyboard = hasKeyboard
 
         let screen = stage.screen
         screen.connection = connection
@@ -89,6 +94,19 @@ private struct ScreenStage: UIViewControllerRepresentable {
 ///   new size would resize the Mac's display.
 final class StageController: UIViewController, UINavigationBarDelegate, UIGestureRecognizerDelegate {
     let screen = ScreenView()
+    /// Whether a hardware keyboard is connected. iPadOS keeps the on-screen keyboard away while one is, so its button
+    /// goes, and a keyboard that was asked for is put away.
+    var hasKeyboard = false {
+        didSet {
+            keyboard?.isHidden = hasKeyboard
+
+            if hasKeyboard {
+                screen.setKeyboard(false)
+            }
+        }
+    }
+
+    private var keyboard: UIBarButtonItem?
     private let hidesBar: Bool
     private var bar: UINavigationBar?
     private var revealed = false
@@ -106,6 +124,7 @@ final class StageController: UIViewController, UINavigationBarDelegate, UIGestur
             keyboard?.title = shown ? "Hide Keyboard" : "Show Keyboard"
             keyboard?.image = UIImage(systemName: shown ? "keyboard.chevron.compact.down" : "keyboard")
         }
+        self.keyboard = keyboard
 
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Connections", image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { _ in session.presented = false })

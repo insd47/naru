@@ -155,8 +155,10 @@ again the syllable it composes at each jamo, while the Mac's input method compos
 sends Hangul as the Dubeolsik jamo that type it, and a syllable written again as the jamo that changed at its end. Each
 character goes with the key that types it on the Mac's layout for the language, with Shift held when that key needs it,
 so it reaches the Mac like a hardware key, and in secure input as that key's Latin letter. Korean goes as Dubeolsik
-only: a Mac on a Sebeolsik source has no key for those jamo, so they go as keysyms alone. On the iPad the keyboard
-shows from the title bar's keyboard button; its text comes with no key pressed, which tells it from a hardware
+only: a Mac on a Sebeolsik source has no key for those jamo, so they go as keysyms alone. A character outside the
+Basic Multilingual Plane, such as most emoji, is not sent: an iPad showed the Mac typing another character for it. On
+the iPad the keyboard shows from the title bar's keyboard button while no hardware keyboard is connected, since iPadOS
+keeps the on-screen keyboard away while one is; its text comes with no key pressed, which tells it from a hardware
 keyboard's.
 
 ## Momentum on each platform
