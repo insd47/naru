@@ -11,8 +11,10 @@ mod keycodes;
 mod languages;
 mod layout;
 mod tables;
+mod typing;
 
 pub use keycodes::keycode;
+pub use typing::Typing;
 
 const ABC: &str = "com.apple.keylayout.ABC";
 

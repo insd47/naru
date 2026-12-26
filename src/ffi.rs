@@ -456,6 +456,70 @@ impl From<crate::touchpad::Gesture> for Gesture {
     }
 }
 
+/// Turns what an on-screen keyboard writes into the keys a hardware keyboard would press to write it on the Mac.
+///
+/// - Pass each edit of the keyboard's input method as it comes: how many characters it deleted before the caret, then
+///   the text it inserted. A Korean input method writes the syllable it composes again at each jamo, while the Mac's
+///   composes from jamo, so Hangul goes as the Dubeolsik jamo that type it.
+/// - Each character goes with the key that types it on the Mac's layout for the language, with Shift held when that
+///   key needs it, as from a hardware keyboard.
+/// - It knows nothing of the session. The client sends the keys it returns with `key`, in order, and calls `reset`
+///   when the Mac's composition may have ended some other way: a click, a hardware key, or a language switch the Mac
+///   follows. A new input source in an edit's `source` ends it too.
+#[derive(uniffi::Object)]
+pub struct Typing {
+    typing: Mutex<crate::keyboard::Typing>,
+}
+
+#[uniffi::export]
+impl Typing {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            typing: Mutex::new(crate::keyboard::Typing::default()),
+        })
+    }
+
+    /// The input method deleted `deleted` characters before the caret, then inserted `text`. `language` is its input
+    /// language as a BCP 47 tag, and `source` the Mac's input source from the latest `Event::Source`.
+    pub fn edit(
+        &self,
+        deleted: u32,
+        text: String,
+        language: Option<String>,
+        source: Option<InputSource>,
+    ) -> Vec<TypedKey> {
+        let deleted = usize::try_from(deleted).unwrap_or(usize::MAX);
+        let mut typing = self.typing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        typing
+            .edit(deleted, &text, language.as_deref(), source.as_ref())
+            .into_iter()
+            .map(|key| TypedKey {
+                keysym: key.keysym,
+                usage: key.usage,
+                down: key.down,
+            })
+            .collect()
+    }
+
+    /// The Mac's composition ended some other way, or its caret moved.
+    pub fn reset(&self) {
+        self.typing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .reset();
+    }
+}
+
+/// A key press or release from [`Typing`], to send with `key` as is
+#[derive(uniffi::Record)]
+pub struct TypedKey {
+    pub keysym: u32,
+    /// The physical key as a USB HID keyboard usage, or `None` when no key on the Mac's layout types it
+    pub usage: Option<u16>,
+    pub down: bool,
+}
+
 /// What to send so the Mac types what this Latin key means in `language` (a BCP 47 tag such as `ko-KR`), given the
 /// Mac's input source from the latest `Event::Source`.
 ///

@@ -8,6 +8,8 @@ import UIKit
 ///   [Touchpad], moving the cursor relatively.
 /// - Scrolls continue with [Momentum] after the fingers lift, since iPadOS reports none.
 /// - The view accepts text input so iPadOS input language switching (Caps Lock, Globe key) works, but character keys are sent directly instead of through the input method.
+/// - The on-screen keyboard shows only when asked through [setKeyboard]. What it writes comes with no key pressed, which tells it from a hardware
+///   keyboard's text, and the core's [Typing] turns it into keys.
 /// - After a size change it waits briefly, then reports the virtual display size through [onResize].
 final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGestureRecognizerDelegate {
     var onResize: (DisplayMode) -> Void = { _ in }
@@ -63,8 +65,16 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
         }
     }
 
+    /// Whether the on-screen keyboard is asked for. iPadOS shows it only while no hardware keyboard is in use.
+    private(set) var showsKeyboard = false
+    /// Called when the on-screen keyboard is asked for or put away, including by its own dismiss key
+    var onKeyboard: (Bool) -> Void = { _ in }
+
     private let cursorLayer = CALayer()
     private var keys = Keys()
+    private let onScreen = Typing()
+    // Characters the on-screen keyboard deleted, sent at the end of the event unless text it inserts replaces them
+    private var deleting = 0
     // The iPad's input language last reported
     private var language: String?
     // Presses also given to the text system, so their release goes there too
@@ -104,6 +114,9 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
 
         addInteraction(UIPointerInteraction(delegate: self))
         NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: UITextInputMode.currentInputModeDidChangeNotification, object: nil)
+        // Undo, redo, and paste would act on text the view does not have.
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
 
         let scroll = UIPanGestureRecognizer(target: self, action: #selector(scroll))
@@ -191,25 +204,103 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         Diagnostics.input.log("Screen resigned first responder: \(resigned)")
+
+        // The on-screen keyboard goes with the view, and the touch that takes the keyboard back does not bring it again.
+        // Its dismiss key also makes the view resign. The notice of a hiding keyboard would not tell it, since iPadOS
+        // posts it too when the keyboard floats or undocks.
+        if resigned {
+            setKeyboard(false)
+        }
+
         return resigned
     }
 
-    // Never shows the on-screen keyboard; only hardware keyboards are accepted.
-    override var inputView: UIView? { blank }
+    /// Shows or hides the on-screen keyboard.
+    func setKeyboard(_ shows: Bool) {
+        guard shows != showsKeyboard else { return }
+
+        showsKeyboard = shows
+        Diagnostics.input.log("On-screen keyboard \(shows ? "asked for" : "put away", privacy: .public)")
+        flushDeletions()
+        onScreen.reset()
+
+        if shows, !isFirstResponder {
+            _ = becomeFirstResponder()
+        }
+
+        reloadInputViews()
+        onKeyboard(shows)
+    }
+
+    // Without the on-screen keyboard an empty view stands in for it, so only hardware keyboards type.
+    override var inputView: UIView? { showsKeyboard ? nil : blank }
     private let blank = UIView()
 
-    var hasText: Bool { false }
+    // The Mac's field may have text to delete, which the on-screen keyboard's delete key needs to know.
+    var hasText: Bool { showsKeyboard }
+
+    // The on-screen keyboard only types keys: it cannot read the Mac's text to correct or complete it.
+    var autocorrectionType: UITextAutocorrectionType = .no
+    var autocapitalizationType: UITextAutocapitalizationType = .none
+    var spellCheckingType: UITextSpellCheckingType = .no
+    var smartQuotesType: UITextSmartQuotesType = .no
+    var smartDashesType: UITextSmartDashesType = .no
+    var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
+    var inlinePredictionType: UITextInlinePredictionType = .no
+
+    // A hardware keyboard's text comes while its key is down; the on-screen keyboard's with none.
+    private var writesOnScreen: Bool { showsKeyboard && typing.isEmpty }
 
     func insertText(_ text: String) {
+        if writesOnScreen {
+            let deleted = deleting
+            deleting = 0
+            write(deleted: deleted, text)
+            return
+        }
+
         Diagnostics.input.log("Text input: insert, in the key window: \(self.window?.isKeyWindow == true), key held: \(!self.typing.isEmpty)")
         reclaimPresses()
         repeatHeld()
     }
 
+    // A Korean input method deletes the syllable it composes and inserts it again in the same event, which goes to the
+    // core as one edit. A deletion on its own goes once the event is over.
     func deleteBackward() {
+        if writesOnScreen {
+            deleting += 1
+
+            if deleting == 1 {
+                DispatchQueue.main.async { [weak self] in self?.flushDeletions() }
+            }
+
+            return
+        }
+
         Diagnostics.input.log("Text input: delete, key held: \(!self.typing.isEmpty)")
         reclaimPresses()
         repeatHeld()
+    }
+
+    private func flushDeletions() {
+        guard deleting > 0 else { return }
+
+        let deleted = deleting
+        deleting = 0
+        write(deleted: deleted, "")
+    }
+
+    // Sends what the on-screen keyboard wrote as keys. Its input language goes first, as a typing key's does.
+    private func write(deleted: Int, _ text: String) {
+        let language = textInputMode?.primaryLanguage
+
+        if let language {
+            changed(to: language)
+        }
+
+        for key in onScreen.edit(deleted: UInt32(clamping: deleted), text: text, language: language, source: connection?.source) {
+            connection?.key(key.keysym, usage: key.usage.map(Int.init), down: key.down)
+        }
     }
 
     // Text with no key down means the key presses go to another responder while the text system still writes here, as
@@ -315,6 +406,9 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
             return
         }
 
+        // The Mac's composition from the on-screen keyboard ends here, or takes this key.
+        onScreen.reset()
+
         // Only a typing key carries the input language. iPadOS switches it at the first one, so a modifier pressed before,
         // such as Shift for a capital, still reports the old language, and selecting it would switch the Mac back.
         if typing.contains(key.keyCode), let language {
@@ -341,6 +435,12 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
 
         self.language = language
         connection?.setInputLanguage(language)
+
+        // With the Mac's input source following, the switch commits what the Mac composed. `Typing` sees that from the
+        // Mac's next source, but a delete made at once can leave before that source arrives.
+        if syncsLanguage {
+            onScreen.reset()
+        }
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -465,6 +565,10 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
             placeCursor()
             sendPointer(touchButtons)
         case let .buttons(buttons):
+            if buttons != 0 {
+                onScreen.reset()
+            }
+
             touchButtons = buttons
             sendPointer(buttons)
         case let .scroll(phase, dx, dy):
@@ -499,6 +603,11 @@ final class ScreenView: UIView, UIKeyInput, UIPointerInteractionDelegate, UIGest
 
         if buttons != before {
             Diagnostics.input.log("Pointer buttons \(before) to \(self.buttons)")
+        }
+
+        // A click ends the Mac's composition and may move its caret.
+        if buttons & ~before != 0 {
+            onScreen.reset()
         }
 
         move(to: touch.location(in: self))
