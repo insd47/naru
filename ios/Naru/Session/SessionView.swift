@@ -32,8 +32,8 @@ struct SessionView: View {
                     .tint(.white)
             }
         }
-        // Hidden only when filling the screen, since in a window it also hides the window's controls.
-        .persistentSystemOverlays(fillsScreen ? .hidden : .automatic)
+        // The Mac's Dock sits at the bottom edge, so a swipe or click there first only brings out the Home indicator.
+        .defersSystemGestures(on: .bottom)
         .background {
             Backdrop { fillsScreen = $0 }
         }
