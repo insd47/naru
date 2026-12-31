@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Naru.Core;
 using Naru.Store;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -19,7 +20,9 @@ namespace Naru.Session;
 /// <item>Content copied on Windows is offered to the Mac when the session window comes to the front, and right away while it is in front. Its data is read and sent when the Mac asks for it.</item>
 /// <item>Content this class put on the clipboard is never offered back.</item>
 /// <item>Line breaks are LF on the Mac and CRLF on Windows, converted each way. Images go to the Mac as PNG.</item>
-/// <item>Content is never logged, only kinds and sizes. Call only on the UI thread.</item>
+/// <item>Content is never logged, only kinds and sizes.</item>
+/// <item>The clipboard is used from a thread of its own, because Windows holds the thread that put content there while an
+/// app pastes it, and the Mac's data takes a round trip to arrive. On the UI thread that froze input to the Mac.</item>
 /// </list>
 /// </remarks>
 internal sealed class Clipboard : IDisposable
@@ -30,6 +33,9 @@ internal sealed class Clipboard : IDisposable
     private static readonly string[] Images = [Png, "public.tiff", "public.jpeg"];
     // How long a paste waits for the Mac's data. A large image over a VPN can take seconds.
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    // Lives as long as the app, as the UI thread did: when the thread holding the clipboard's content ends, Windows
+    // asks it for every format at once.
+    private static readonly DispatcherQueueController OwnerThread = Start();
 
     private readonly Connection connection;
     private readonly Preferences preferences;
@@ -39,25 +45,66 @@ internal sealed class Clipboard : IDisposable
     private int own;
     // Kinds offered to the Mac, whose data it may ask for
     private List<string> offered = [];
-    // The Mac's data for its latest offer, once fetched
-    private TaskCompletionSource<List<ClipboardItem>>? fetch;
+    // The Mac's data for its latest offer, once fetched. Completed from the thread that delivers events.
+    private volatile TaskCompletionSource<List<ClipboardItem>>? fetch;
 
     public Clipboard(Connection connection, Preferences preferences)
     {
         this.connection = connection;
         this.preferences = preferences;
         // Content already on the clipboard at connect is not offered; only content copied after connecting is.
-        SystemClipboard.ContentChanged += OnChanged;
+        OwnerThread.DispatcherQueue.TryEnqueue(() => SystemClipboard.ContentChanged += OnChanged);
     }
 
     public void Dispose()
     {
-        SystemClipboard.ContentChanged -= OnChanged;
+        OwnerThread.DispatcherQueue.TryEnqueue(() => SystemClipboard.ContentChanged -= OnChanged);
         fetch?.TrySetCanceled();
     }
 
     /// <summary>The Mac's clipboard changed to content of these kinds.</summary>
-    public void OnOffer(IList<string> kinds)
+    public void OnOffer(IList<string> kinds) => OwnerThread.DispatcherQueue.TryEnqueue(() => Take(kinds));
+
+    /// <summary>The Mac's clipboard data arrived.</summary>
+    public void OnServer(IList<ClipboardItem> items)
+    {
+        Log.Info($"Clipboard data from the Mac: {Describe(items)}");
+        fetch?.TrySetResult([.. items]);
+    }
+
+    /// <summary>The Mac wants the data of what was offered, as when it is pasted there.</summary>
+    public void OnRequested() => OwnerThread.DispatcherQueue.TryEnqueue(async () =>
+    {
+        var items = await Read(offered);
+
+        if (!connection.SendClipboard([.. items]))
+        {
+            Log.Info($"Not sending clipboard of {items.Sum(item => item.Data.Length)} bytes: too large");
+            return;
+        }
+
+        Log.Info($"Sent clipboard data to the Mac: {Describe(items)}");
+    });
+
+    public void Activated() => OwnerThread.DispatcherQueue.TryEnqueue(() =>
+    {
+        active = true;
+        Offer();
+    });
+
+    public void Deactivated() => OwnerThread.DispatcherQueue.TryEnqueue(() => active = false);
+
+    // A thread with a message loop, which the clipboard needs, and with awaits resuming on it.
+    private static DispatcherQueueController Start()
+    {
+        var thread = DispatcherQueueController.CreateOnDedicatedThread();
+        var queue = thread.DispatcherQueue;
+        queue.TryEnqueue(() => SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(queue)));
+        return thread;
+    }
+
+    // Puts the Mac's kinds on the Windows clipboard as formats whose data is fetched when an app pastes them.
+    private void Take(IList<string> kinds)
     {
         if (!preferences.SharedClipboard)
         {
@@ -78,42 +125,13 @@ internal sealed class Clipboard : IDisposable
         if (Images.FirstOrDefault(kinds.Contains) is { } image)
         {
             package.SetDataProvider(StandardDataFormats.Bitmap, request => _ = Provide(request, async items =>
-                RandomAccessStreamReference.CreateFromStream(await Stream(Find(items, image) ?? []))));
+                RandomAccessStreamReference.CreateFromStream(await Stream(Find(items, image) ?? []).ConfigureAwait(false))));
         }
 
         // Setting the content raises ContentChanged once, which is not offered back.
         own++;
         SystemClipboard.SetContent(package);
     }
-
-    /// <summary>The Mac's clipboard data arrived.</summary>
-    public void OnServer(IList<ClipboardItem> items)
-    {
-        Log.Info($"Clipboard data from the Mac: {Describe(items)}");
-        fetch?.TrySetResult([.. items]);
-    }
-
-    /// <summary>The Mac wants the data of what was offered, as when it is pasted there.</summary>
-    public async void OnRequested()
-    {
-        var items = await Read(offered);
-
-        if (!connection.SendClipboard([.. items]))
-        {
-            Log.Info($"Not sending clipboard of {items.Sum(item => item.Data.Length)} bytes: too large");
-            return;
-        }
-
-        Log.Info($"Sent clipboard data to the Mac: {Describe(items)}");
-    }
-
-    public void Activated()
-    {
-        active = true;
-        Offer();
-    }
-
-    public void Deactivated() => active = false;
 
     private void OnChanged(object? sender, object e)
     {
@@ -152,21 +170,25 @@ internal sealed class Clipboard : IDisposable
         Log.Info($"Offered the clipboard to the Mac: {string.Join(", ", kinds)}");
     }
 
-    // Answers a paste with the Mac's data, fetched once for all formats of an offer.
+    // Answers a paste with the Mac's data, fetched once for all formats of an offer. Windows holds this thread until the
+    // deferral completes, so nothing after the first await may need it.
     private async Task Provide(DataProviderRequest request, Func<List<ClipboardItem>, Task<object>> convert)
     {
         var deferral = request.GetDeferral();
 
         try
         {
-            if (fetch is null)
+            var pending = fetch;
+
+            if (pending is null)
             {
-                fetch = new TaskCompletionSource<List<ClipboardItem>>();
+                pending = new TaskCompletionSource<List<ClipboardItem>>(TaskCreationOptions.RunContinuationsAsynchronously);
+                fetch = pending;
                 connection.FetchClipboard();
             }
 
-            var items = await fetch.Task.WaitAsync(Timeout);
-            request.SetData(await convert(items));
+            var items = await pending.Task.WaitAsync(Timeout).ConfigureAwait(false);
+            request.SetData(await convert(items).ConfigureAwait(false));
         }
         catch (Exception error) when (error is TimeoutException or TaskCanceledException)
         {
@@ -245,7 +267,7 @@ internal sealed class Clipboard : IDisposable
     private static async Task<IRandomAccessStream> Stream(byte[] data)
     {
         var stream = new InMemoryRandomAccessStream();
-        await stream.WriteAsync(data.AsBuffer());
+        await stream.WriteAsync(data.AsBuffer()).AsTask().ConfigureAwait(false);
         stream.Seek(0);
         return stream;
     }
