@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using Naru.Store;
 using static Naru.Session.Native;
 
@@ -15,7 +16,8 @@ namespace Naru.Session;
 /// <item>The Korean/English key never reaches the IME, so the Korean mode is tracked here as the input language that decides what keys type.</item>
 /// <item>With Sync Keyboard Language on, the Mac's input source follows that language. Switching also commits what the Mac's
 /// input method is still composing.</item>
-/// <item>The hook runs on the UI thread that installed it and must return quickly, or Windows removes it.</item>
+/// <item>The hook must return quickly, or Windows delays every key and then removes it. It runs on a thread that does
+/// nothing else, so a busy UI thread never holds it up; this class keeps its state on that thread.</item>
 /// </list>
 /// </remarks>
 internal sealed class Keyboard : IDisposable
@@ -24,53 +26,69 @@ internal sealed class Keyboard : IDisposable
     // Scan code of the right Alt, which most Korean keyboards report as the Hangul key
     private const uint RightAltScan = 0x38;
 
+    // The hook's thread, which runs the message loop a low-level hook needs. It lives as long as the app.
+    private static readonly DispatcherQueueController HookThread = DispatcherQueueController.CreateOnDedicatedThread();
     private static readonly Dictionary<nint, Keyboard> Attached = [];
     private static nint hook;
 
     private readonly nint window;
     private readonly Connection connection;
     private readonly Preferences preferences;
-    private readonly Func<bool> capturing;
-    private readonly Func<bool> fullScreen;
     private readonly Action toggleFullScreen;
+    // Set from the UI thread, which owns the window's state
+    private volatile bool capturing;
+    private volatile bool fullScreen;
     // Keys held, tracked here because the hook swallows them before Windows updates its own key state
     private readonly HashSet<uint> held = [];
     private Keys keys;
     private bool korean;
     private string language = "";
 
-    public Keyboard(nint window, Connection connection, Preferences preferences, Func<bool> capturing, Func<bool> fullScreen, Action toggleFullScreen)
+    /// <param name="toggleFullScreen">Called on the hook's thread.</param>
+    public Keyboard(nint window, Connection connection, Preferences preferences, Action toggleFullScreen)
     {
         this.window = window;
         this.connection = connection;
         this.preferences = preferences;
-        this.capturing = capturing;
-        this.fullScreen = fullScreen;
         this.toggleFullScreen = toggleFullScreen;
         keys = new Keys(preferences.SwapCommandOption);
         korean = ImeNative(window);
 
-        Attached[window] = this;
-        Install();
+        HookThread.DispatcherQueue.TryEnqueue(() =>
+        {
+            Attached[window] = this;
+            Install();
+        });
+    }
+
+    /// <summary>Whether keys go to the Mac: the window is in front and no menu is open over it.</summary>
+    public bool Capturing
+    {
+        set => capturing = value;
+    }
+
+    public bool FullScreen
+    {
+        set => fullScreen = value;
     }
 
     /// <summary>The window came to the front: settings may have changed, and the language is read again.</summary>
-    public void Activated()
+    public void Activated() => HookThread.DispatcherQueue.TryEnqueue(() =>
     {
         keys = new Keys(preferences.SwapCommandOption);
         held.Clear();
         connection.SetSyncKeyboardLanguage(preferences.SyncKeyboardLanguage);
         Report(Layout());
-    }
+    });
 
     /// <summary>The window lost the keyboard. Held keys are released so none stays held on the Mac.</summary>
-    public void Deactivated()
+    public void Deactivated() => HookThread.DispatcherQueue.TryEnqueue(() =>
     {
         Send(keys.ReleaseAll());
         held.Clear();
-    }
+    });
 
-    public void Dispose()
+    public void Dispose() => HookThread.DispatcherQueue.TryEnqueue(() =>
     {
         Attached.Remove(window);
 
@@ -79,7 +97,7 @@ internal sealed class Keyboard : IDisposable
             Native.UnhookWindowsHookEx(hook);
             hook = 0;
         }
-    }
+    });
 
     private static unsafe void Install()
     {
@@ -131,7 +149,7 @@ internal sealed class Keyboard : IDisposable
             held.Remove(vk);
         }
 
-        if (!capturing())
+        if (!capturing)
         {
             return false;
         }
@@ -174,7 +192,7 @@ internal sealed class Keyboard : IDisposable
         var local = preferences.WindowsKeys switch
         {
             WindowsKeys.ThisComputer => true,
-            WindowsKeys.FullScreenOnly => !fullScreen(),
+            WindowsKeys.FullScreenOnly => !fullScreen,
             _ => false,
         };
 

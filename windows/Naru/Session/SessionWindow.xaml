@@ -73,7 +73,7 @@
                     <Button Style="{StaticResource BarButton}" ToolTipService.ToolTip="More" AutomationProperties.Name="More">
                         <FontIcon Glyph="&#xE712;" FontSize="16" />
                         <Button.Flyout>
-                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyout Placement="BottomEdgeAlignedRight" Opened="OnMenuOpened" Closed="OnMenuClosed">
                                 <MenuFlyoutItem Text="Show Connections" Click="OnShowConnections">
                                     <MenuFlyoutItem.Icon>
                                         <FontIcon Glyph="&#xE8A9;" />

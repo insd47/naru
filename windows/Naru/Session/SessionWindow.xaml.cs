@@ -6,7 +6,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Naru.Core;
@@ -52,6 +51,7 @@ internal sealed partial class SessionWindow : Window
     // The screen area size in DIPs the window opened for, until the first layout checks it
     private (double Width, double Height)? opening;
     private bool active;
+    private bool menu;
     private bool closed;
     private bool settling;
     // The pixel size of the Mac's latest layout, which tells a new stream from the same one
@@ -71,7 +71,8 @@ internal sealed partial class SessionWindow : Window
         Size(session.Display);
 
         var handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        keyboard = new Keyboard(handle, session.Connection, App.Current.Preferences, Capturing, () => FullScreen, ToggleFullScreen);
+        keyboard = new Keyboard(handle, session.Connection, App.Current.Preferences, () => DispatcherQueue.TryEnqueue(ToggleFullScreen));
+        keyboard.FullScreen = FullScreen;
         clipboard = new Clipboard(session.Connection, App.Current.Preferences);
         cursor = new MacCursor(Screen);
         touchCursor = new TouchCursor(TouchImage);
@@ -216,8 +217,20 @@ internal sealed partial class SessionWindow : Window
         touchScreen.Place(place);
     }
 
-    // Keys go to the Mac while this window is in front and no menu or dialog is open over it.
-    private bool Capturing() => active && Content.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count == 0;
+    // Keys go to the Mac while this window is in front and its menu is closed.
+    private void Capture() => keyboard.Capturing = active && !menu;
+
+    private void OnMenuOpened(object sender, object e)
+    {
+        menu = true;
+        Capture();
+    }
+
+    private void OnMenuClosed(object sender, object e)
+    {
+        menu = false;
+        Capture();
+    }
 
     private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
@@ -229,6 +242,7 @@ internal sealed partial class SessionWindow : Window
         }
 
         active = now;
+        Capture();
 
         if (active)
         {
@@ -381,6 +395,7 @@ internal sealed partial class SessionWindow : Window
             if (args.DidPresenterChange)
             {
                 var full = FullScreen;
+                keyboard.FullScreen = full;
                 Grid.SetRow(Screen, full ? 0 : 1);
                 Grid.SetRowSpan(Screen, full ? 2 : 1);
                 FullScreenIcon.Glyph = full ? "" : "";
